@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth } from "@earendil-works/pi-tui";
 
 type EditorFactory = NonNullable<Parameters<ExtensionContext["ui"]["setEditorComponent"]>[0]>;
 
@@ -167,6 +168,45 @@ test("later editors keep their behavior inside Zentui after startup and surface 
 	await emit("session_shutdown", {}, session.ctx);
 	assert.equal(session.editor(), foreign, "shutdown restores the foreign factory");
 });
+
+for (const base of ["standalone", "wrapped"] as const) {
+	test(`a pi-caller-style badge stays on the ${base} editor's single frame`, async (t) => {
+		writeFileSync(configFile, "{}");
+		const { emit } = await setup();
+		const { ctx } = makeCtx();
+		t.after(() => emit("session_shutdown", {}, ctx));
+		if (base === "wrapped") {
+			ctx.ui.setEditorComponent(() => ({
+				render: () => ["custom body"], invalidate() {}, handleInput() {},
+				getText: () => "custom body", setText() {},
+			}));
+		}
+		await emit("session_start", {}, ctx);
+		const previous = ctx.ui.getEditorComponent()!;
+		const badge = "\x1b[7m ABC-1 \x1b[27m──";
+		const decorated: EditorFactory = (...args) => {
+			const editor = previous(...args);
+			const render = editor.render.bind(editor);
+			editor.render = (width) => {
+				const [top, ...rest] = render(width);
+				return [truncateToWidth(top!, width - 9, "") + badge, ...rest];
+			};
+			return editor;
+		};
+		ctx.ui.setEditorComponent(decorated);
+		const renderCurrent = () => ctx.ui.getEditorComponent()!(
+			{ terminal: { rows: 40, columns: 60 }, requestRender() {} } as never,
+			{ borderColor: (s: string) => s } as never,
+			{ matches: () => false } as never,
+		).render(60);
+		const before = renderCurrent();
+		await emit("resources_discover", {}, ctx);
+		const after = renderCurrent();
+		assert.equal(after.length, before.length, "reconciliation must not add a second frame");
+		assert.ok(after[0]?.endsWith(badge), "the reverse-video label stays on the top border");
+		assert.deepEqual(after, before);
+	});
+}
 
 test("editor reconciliation respects the disabled feature", async (t) => {
 	writeFileSync(configFile, JSON.stringify({ features: { editor: false } }));

@@ -317,8 +317,11 @@ export default function (pi: ExtensionAPI) {
 		const sessionTheme = ctx.ui.theme;
 		const factory = ((tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager) => {
 			activeTui = tui;
+			const base = baseFactory(tui, theme, keybindings);
+			// Decorators such as pi-caller return our editor with a modified render method.
+			if (base instanceof PolishedEditor || base instanceof WrappedPolishedEditor) return base;
 			return new WrappedPolishedEditor(
-				baseFactory(tui, theme, keybindings),
+				base,
 				sessionTheme,
 				getCurrentConfig,
 				editorMeta,
